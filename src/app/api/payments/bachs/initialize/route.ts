@@ -51,14 +51,23 @@ export async function POST(request: Request) {
     const amountKobo = nairaToKobo(parsed.data.amountNaira);
     const reference = generateReference("BCH");
 
-    const { data: wallet } = await admin
+    let { data: wallet } = await admin
       .from("wallets")
       .select("id")
       .eq("user_id", user.id)
-      .single();
+      .maybeSingle();
 
     if (!wallet) {
-      return NextResponse.json({ error: "Customer wallet not found" }, { status: 404 });
+      const { data: createdWallet, error: walletErr } = await admin
+        .from("wallets")
+        .upsert({ user_id: user.id, balance_kobo: 0, currency: "NGN" }, { onConflict: "user_id" })
+        .select("id")
+        .single();
+
+      if (walletErr || !createdWallet) {
+        return NextResponse.json({ error: "Unable to initialize customer wallet" }, { status: 500 });
+      }
+      wallet = createdWallet;
     }
 
     const appUrl = getAppUrl(request);

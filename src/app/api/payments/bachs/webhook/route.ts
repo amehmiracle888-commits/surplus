@@ -1,34 +1,35 @@
 import { NextResponse } from "next/server";
-import { verifyBachsWebhookSignature } from "@/lib/bachs";
+import {
+  extractBachsWebhookReference,
+  type BachsWebhookEventPayload,
+  verifyBachsWebhookSignature,
+} from "@/lib/bachs";
 import { settleBachsPayment } from "@/lib/payment-settlement";
+
+const SUPPORTED_WEBHOOK_EVENTS = new Set([
+  "checkout.completed",
+  "checkout.session.completed",
+  "collection.succeeded",
+]);
 
 export async function POST(request: Request) {
   try {
     const rawBody = await request.text();
     const signature = request.headers.get("x-bachs-signature");
     const timestamp = request.headers.get("x-bachs-timestamp");
+    const signatureV2 = request.headers.get("x-bachs-signature-v2");
 
-    if (!verifyBachsWebhookSignature(rawBody, signature, timestamp)) {
+    if (!verifyBachsWebhookSignature(rawBody, signature, timestamp, undefined, undefined, signatureV2)) {
       return NextResponse.json({ error: "Invalid Bachs webhook signature" }, { status: 401 });
     }
 
-    const event = JSON.parse(rawBody) as {
-      type?: string;
-      data?: {
-        object?: {
-          id?: string;
-          checkout_id?: string;
-          metadata?: { reference?: string };
-        };
-      };
-    };
+    const event = JSON.parse(rawBody) as BachsWebhookEventPayload;
 
-    if (event.type !== "checkout.completed" && event.type !== "collection.succeeded") {
-      return NextResponse.json({ received: true, ignored: event.type });
+    if (!event.type || !SUPPORTED_WEBHOOK_EVENTS.has(event.type)) {
+      return NextResponse.json({ received: true, ignored: event.type ?? null });
     }
 
-    const obj = event.data?.object;
-    const refOrId = obj?.metadata?.reference || obj?.checkout_id || obj?.id;
+    const refOrId = extractBachsWebhookReference(event);
     if (!refOrId) {
       return NextResponse.json({ error: "Missing checkout session reference" }, { status: 400 });
     }

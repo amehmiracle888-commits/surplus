@@ -26,7 +26,7 @@ export default async function TransactionsPage() {
       <div>
         <h1 className="text-2xl font-bold text-white">Transactions</h1>
         <p className="mt-1 text-sm text-slate-400">
-          Complete history of your Paystack payments and auditable wallet ledger entries.
+          Complete history of your Bachs.io payments and auditable wallet ledger entries.
         </p>
       </div>
 
@@ -48,7 +48,7 @@ export default async function TransactionsPage() {
               {(payments ?? []).length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-6 text-center text-slate-400">
-                    No Paystack payments recorded yet.
+                    No online payments recorded yet.
                   </td>
                 </tr>
               ) : (

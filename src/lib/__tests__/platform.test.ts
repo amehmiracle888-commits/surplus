@@ -2,7 +2,13 @@ import crypto from "crypto";
 import { describe, expect, it } from "vitest";
 import { decryptJsonSecret, decryptSecret, encryptJsonSecret, encryptSecret } from "@/lib/crypto";
 import { verifyPaystackWebhookSignature } from "@/lib/paystack";
-import { verifyBachsWebhookSignature } from "@/lib/bachs";
+import {
+  extractBachsWebhookReference,
+  getBachsChannel,
+  getBachsFeeKobo,
+  isBachsSessionPaid,
+  verifyBachsWebhookSignature,
+} from "@/lib/bachs";
 import { getAppUrl } from "@/lib/site-url";
 import { formatNaira, koboToNaira, nairaToKobo } from "@/lib/utils";
 import { checkRateLimit } from "@/lib/rate-limit";
@@ -53,10 +59,62 @@ describe("Bachs.io Webhook Signature Verification", () => {
       .digest("hex");
 
     expect(verifyBachsWebhookSignature(payload, sig, timestamp, secret, nowSec)).toBe(true);
+    expect(
+      verifyBachsWebhookSignature(payload, null, null, secret, nowSec, `t=${timestamp},v1=${sig}`)
+    ).toBe(true);
     expect(verifyBachsWebhookSignature(payload + " ", sig, timestamp, secret, nowSec)).toBe(false);
     expect(verifyBachsWebhookSignature(payload, sig, String(nowSec - 600), secret, nowSec)).toBe(false);
     expect(verifyBachsWebhookSignature(payload, "deadbeef", timestamp, secret, nowSec)).toBe(false);
     expect(verifyBachsWebhookSignature(payload, null, timestamp, secret, nowSec)).toBe(false);
+  });
+
+  it("recognizes live Bachs completed/succeeded sessions, channels, fees, and webhook references", () => {
+    const liveSession = {
+      id: "chk_GJ22Zz3Gkyng4rQR",
+      status: "completed",
+      payment_status: "succeeded",
+      amount_total: "1000.00",
+      currency: "NGN",
+      charge: {
+        status: "succeeded",
+        payment_method: "NGN_BANK_TRANSFER",
+        fees: { amount: "15.00", currency: "NGN" },
+      },
+    };
+    expect(isBachsSessionPaid(liveSession)).toBe(true);
+    expect(getBachsChannel(liveSession)).toBe("ngn_bank_transfer");
+    expect(getBachsFeeKobo(liveSession)).toBe(1500);
+    expect(isBachsSessionPaid({ status: "complete", payment_status: "paid" })).toBe(true);
+    expect(isBachsSessionPaid({ status: "open", payment_status: "unpaid" })).toBe(false);
+
+    expect(
+      extractBachsWebhookReference({
+        type: "collection.succeeded",
+        data: {
+          checkout_id: "chk_abc123",
+          reference: "ORD-1",
+          metadata: { reference: "BCH-20261204-TEST" },
+        },
+      })
+    ).toBe("BCH-20261204-TEST");
+
+    expect(
+      extractBachsWebhookReference({
+        type: "collection.succeeded",
+        data: {
+          checkout_id: "chk_abc123",
+        },
+      })
+    ).toBe("chk_abc123");
+
+    expect(
+      extractBachsWebhookReference({
+        type: "checkout.completed",
+        data: {
+          object: { id: "chk_nested_99" },
+        },
+      })
+    ).toBe("chk_nested_99");
   });
 });
 

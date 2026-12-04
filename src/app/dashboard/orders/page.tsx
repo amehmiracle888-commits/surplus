@@ -7,11 +7,11 @@ export const dynamic = "force-dynamic";
 export default async function MyOrdersPage({
   searchParams,
 }: {
-  searchParams: Promise<{ reference?: string; trxref?: string }>;
+  searchParams: Promise<{ reference?: string; trxref?: string; checkout_id?: string }>;
 }) {
   const user = await requireCustomer();
   const params = await searchParams;
-  const verifyReference = params.reference || params.trxref;
+  const verifyReference = params.reference || params.checkout_id || params.trxref;
   const admin = createAdminClient();
 
   const { data: orders } = await admin

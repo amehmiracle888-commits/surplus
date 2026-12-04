@@ -125,21 +125,21 @@ export async function POST(request: Request) {
     });
 
     if (parsed.data.paymentMethod === "wallet") {
-      try {
-        await admin.rpc("apply_wallet_ledger_entry", {
-          p_user_id: user.id,
-          p_entry_type: "debit",
-          p_category: "purchase",
-          p_amount_kobo: subtotalKobo,
-          p_reference: `WALLET-ORD-${order.order_reference}`,
-          p_description: `Order payment for ${product.name} (${order.order_reference})`,
-          p_order_id: order.id,
-          p_metadata: { order_reference: order.order_reference },
-        });
-      } catch (debitErr) {
+      const { error: debitErr } = await admin.rpc("apply_wallet_ledger_entry", {
+        p_user_id: user.id,
+        p_entry_type: "debit",
+        p_category: "purchase",
+        p_amount_kobo: subtotalKobo,
+        p_reference: `WALLET-ORD-${order.order_reference}`,
+        p_description: `Order payment for ${product.name} (${order.order_reference})`,
+        p_order_id: order.id,
+        p_metadata: { order_reference: order.order_reference },
+      });
+
+      if (debitErr) {
         await admin.from("orders").update({ status: "cancelled", payment_status: "failed" }).eq("id", order.id);
         return NextResponse.json(
-          { error: debitErr instanceof Error ? debitErr.message : "Insufficient wallet balance" },
+          { error: debitErr.message || "Insufficient wallet balance" },
           { status: 400 }
         );
       }
@@ -200,7 +200,7 @@ export async function POST(request: Request) {
         },
       });
 
-      await admin.from("payment_transactions").insert({
+      const { error: txInsertErr } = await admin.from("payment_transactions").insert({
         user_id: user.id,
         order_id: order.id,
         purpose: "order_payment",
@@ -213,6 +213,11 @@ export async function POST(request: Request) {
         status: "initialized",
         metadata: { order_reference: order.order_reference, product_id: product.id, checkout_id: session.id },
       });
+
+      if (txInsertErr) {
+        console.error("[Order Bachs tx insertErr]", txInsertErr);
+        return NextResponse.json({ error: "Unable to record payment session." }, { status: 500 });
+      }
 
       return NextResponse.json({
         orderId: order.id,

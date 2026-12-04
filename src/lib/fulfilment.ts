@@ -309,7 +309,7 @@ export async function refundOrderToWallet(
   if (order.payment_status !== "paid") throw new Error("Only paid orders can be refunded");
 
   const refundRef = `REFUND-${order.order_reference}`;
-  await admin.rpc("apply_wallet_ledger_entry", {
+  const { error: refundErr } = await admin.rpc("apply_wallet_ledger_entry", {
     p_user_id: order.user_id,
     p_entry_type: "credit",
     p_category: "refund",
@@ -320,6 +320,10 @@ export async function refundOrderToWallet(
     p_created_by: adminActorId ?? null,
     p_metadata: { order_reference: order.order_reference, reason },
   });
+
+  if (refundErr) {
+    throw new Error(`Wallet refund failed: ${refundErr.message}`);
+  }
 
   await admin
     .from("orders")

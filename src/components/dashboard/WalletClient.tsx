@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowDownLeft, ArrowUpRight, Loader2, PlusCircle, Wallet } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, Loader2, PlusCircle, RefreshCw, Wallet } from "lucide-react";
 import { formatNaira } from "@/lib/utils";
 
 interface WalletTx {
@@ -16,39 +16,97 @@ interface WalletTx {
   created_at: string;
 }
 
+interface PendingDeposit {
+  id: string;
+  reference: string;
+  provider: string;
+  amount_kobo: number;
+  status: string;
+  created_at: string;
+}
+
 export function WalletClient({
   balanceKobo,
   minDepositNaira,
   maxDepositNaira,
   transactions,
+  pendingDeposits = [],
   verifyReference,
 }: {
   balanceKobo: number;
   minDepositNaira: number;
   maxDepositNaira: number;
   transactions: WalletTx[];
+  pendingDeposits?: PendingDeposit[];
   verifyReference?: string;
 }) {
   const router = useRouter();
   const [amountNaira, setAmountNaira] = useState(String(Math.max(1000, minDepositNaira)));
   const [loading, setLoading] = useState(false);
+  const [verifyingRef, setVerifyingRef] = useState<string | null>(verifyReference ?? null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const autoSyncedRef = useRef(false);
+
+  const verifyDepositReference = useCallback(
+    async (ref: string, provider = "bachs", silentIfUnpaid = false) => {
+      setVerifyingRef(ref);
+      if (!silentIfUnpaid) {
+        setError(null);
+        setMessage(null);
+      }
+
+      const isPaystack = provider === "paystack" || ref.startsWith("DEP-") || ref.startsWith("PSK-");
+      const endpoint = isPaystack
+        ? `/api/payments/paystack/verify?reference=${encodeURIComponent(ref)}`
+        : `/api/payments/bachs/verify?reference=${encodeURIComponent(ref)}`;
+
+      try {
+        const res = await fetch(endpoint);
+        const data = await res.json();
+        if (data.settled) {
+          setMessage(data.message || "Wallet credited successfully");
+          setError(null);
+          router.refresh();
+          return true;
+        }
+        if (!silentIfUnpaid) {
+          setError(data.message || data.error || "Payment has not been completed yet");
+        }
+        return false;
+      } catch {
+        if (!silentIfUnpaid) {
+          setError("Unable to verify payment right now. Please try again shortly.");
+        }
+        return false;
+      } finally {
+        setVerifyingRef(null);
+      }
+    },
+    [router]
+  );
 
   useEffect(() => {
     if (!verifyReference) return;
-    fetch(`/api/payments/bachs/verify?reference=${encodeURIComponent(verifyReference)}`)
-      .then((r) => r.json())
-      .then((data) => {
-        if (data.settled) {
-          setMessage(data.message || "Wallet credited successfully");
-          router.refresh();
-        } else {
-          setError(data.message || data.error || "Payment verification did not succeed");
-        }
-      })
-      .catch(() => setError("Unable to verify Bachs.io transaction"));
-  }, [verifyReference, router]);
+    verifyDepositReference(verifyReference).finally(() => {
+      if (typeof window !== "undefined") {
+        window.history.replaceState(null, "", "/dashboard/wallet");
+      }
+    });
+  }, [verifyReference, verifyDepositReference]);
+
+  useEffect(() => {
+    if (verifyReference || autoSyncedRef.current) return;
+    const bachsPending = pendingDeposits.filter((d) => d.provider === "bachs").slice(0, 3);
+    if (bachsPending.length === 0) return;
+    autoSyncedRef.current = true;
+
+    (async () => {
+      for (const dep of bachsPending) {
+        await verifyDepositReference(dep.reference, dep.provider, true);
+      }
+    })();
+  }, [verifyReference, pendingDeposits, verifyDepositReference]);
 
   async function handleDeposit(e: React.FormEvent) {
     e.preventDefault();
@@ -95,6 +153,12 @@ export function WalletClient({
         </p>
       </div>
 
+      {verifyingRef && (
+        <div className="flex items-center gap-2 rounded-xl border border-blue-500/30 bg-blue-500/10 px-4 py-3 text-sm text-blue-200">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          Verifying payment <span className="font-mono text-xs">{verifyingRef}</span> with Bachs.io...
+        </div>
+      )}
       {message && (
         <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
           {message}
@@ -103,6 +167,50 @@ export function WalletClient({
       {error && (
         <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
           {error}
+        </div>
+      )}
+
+      {pendingDeposits.length > 0 && (
+        <div className="rounded-2xl border border-amber-500/30 bg-[#0D1326] p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-white">Pending Wallet Deposits</h2>
+              <p className="text-xs text-slate-400">
+                Already completed a transfer or card payment? Click Verify Status to confirm with Bachs.io.
+              </p>
+            </div>
+          </div>
+          <div className="mt-4 space-y-2.5">
+            {pendingDeposits.map((dep) => {
+              const isChecking = verifyingRef === dep.reference;
+              return (
+                <div
+                  key={dep.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-[#070B19] px-4 py-3"
+                >
+                  <div>
+                    <p className="text-sm font-semibold text-white">{formatNaira(dep.amount_kobo)}</p>
+                    <p className="font-mono text-[11px] text-slate-400">
+                      {dep.reference} • {dep.status} • {new Date(dep.created_at).toLocaleString()}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={Boolean(verifyingRef)}
+                    onClick={() => verifyDepositReference(dep.reference, dep.provider)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-blue-500/40 bg-blue-500/10 px-3 py-1.5 text-xs font-medium text-blue-300 hover:bg-blue-500/20 disabled:opacity-50"
+                  >
+                    {isChecking ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="h-3.5 w-3.5" />
+                    )}
+                    {isChecking ? "Checking..." : "Verify Status"}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 

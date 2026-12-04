@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { AlertTriangle, Eye, Loader2, X } from "lucide-react";
 import { hasServiceSharedLogin, SHARED_LOGIN_BODY, SHARED_LOGIN_HEADING } from "@/lib/product-notices";
 import { formatNaira } from "@/lib/utils";
@@ -47,10 +48,15 @@ export function OrdersClient({
   initialOrders: OrderSummary[];
   verifyReference?: string;
 }) {
-  const [orders] = useState<OrderSummary[]>(initialOrders);
+  const router = useRouter();
+  const [orders, setOrders] = useState<OrderSummary[]>(initialOrders);
   const [selectedOrder, setSelectedOrder] = useState<OrderDetailPayload | null>(null);
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [verifyMessage, setVerifyMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    setOrders(initialOrders);
+  }, [initialOrders]);
 
   useEffect(() => {
     if (!verifyReference) return;
@@ -62,9 +68,15 @@ export function OrdersClient({
       .then((r) => r.json())
       .then((d) => {
         setVerifyMessage(d.message || d.error || "Payment verified");
+        if (d.settled) {
+          router.refresh();
+          if (typeof window !== "undefined") {
+            window.history.replaceState(null, "", "/dashboard/orders");
+          }
+        }
       })
       .catch(() => null);
-  }, [verifyReference]);
+  }, [verifyReference, router]);
 
   async function openDetail(orderId: string) {
     setLoadingId(orderId);

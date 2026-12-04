@@ -31,6 +31,19 @@ export class BachsApiError extends Error {
   }
 }
 
+export interface BachsChargeSummary {
+  payment_id?: string;
+  status?: string;
+  amount?: string | number;
+  amount_paid?: string | number;
+  currency?: string;
+  payment_method?: string;
+  fees?: {
+    amount?: string | number;
+    currency?: string;
+  };
+}
+
 export interface BachsCheckoutSession {
   id: string;
   checkout_id?: string;
@@ -41,11 +54,33 @@ export interface BachsCheckoutSession {
   amount?: string | number;
   amount_total?: string | number;
   checkout_url: string;
+  payment_method?: string | null;
+  reference?: string | null;
+  charge?: BachsChargeSummary | null;
   customer_details?: {
     email?: string;
     name?: string;
   };
   metadata?: Record<string, unknown>;
+}
+
+export interface BachsWebhookEventPayload {
+  id?: string;
+  type?: string;
+  data?: {
+    id?: string;
+    checkout_id?: string;
+    charge_id?: string;
+    reference?: string;
+    metadata?: { reference?: string; [key: string]: unknown };
+    object?: {
+      id?: string;
+      checkout_id?: string;
+      charge_id?: string;
+      reference?: string;
+      metadata?: { reference?: string; [key: string]: unknown };
+    };
+  };
 }
 
 function normalizeBachsSession(raw: Record<string, unknown>): BachsCheckoutSession {
@@ -57,6 +92,54 @@ function normalizeBachsSession(raw: Record<string, unknown>): BachsCheckoutSessi
     checkout_id: resolvedId,
     amount_total: (obj.amount_total ?? obj.amount) as string | number | undefined,
   };
+}
+
+/**
+ * Determines whether a Bachs Checkout Session has settled.
+ * Live Bachs API returns `status: "completed"`, `payment_status: "succeeded"`, and/or `charge.status: "succeeded"`,
+ * while sandbox/docs may also return `status: "complete"` or `payment_status: "paid"`.
+ */
+export function isBachsSessionPaid(session: Partial<BachsCheckoutSession>): boolean {
+  const status = String(session.status ?? "").trim().toLowerCase();
+  const paymentStatus = String(session.payment_status ?? "").trim().toLowerCase();
+  const chargeStatus = String(session.charge?.status ?? "").trim().toLowerCase();
+
+  return (
+    paymentStatus === "paid" ||
+    paymentStatus === "succeeded" ||
+    status === "complete" ||
+    status === "completed" ||
+    chargeStatus === "succeeded" ||
+    chargeStatus === "paid"
+  );
+}
+
+export function getBachsChannel(session: Partial<BachsCheckoutSession>): string {
+  const rawMethod = session.charge?.payment_method || session.payment_method;
+  if (typeof rawMethod === "string" && rawMethod.trim()) {
+    return rawMethod.trim().toLowerCase();
+  }
+  return "bachs_checkout";
+}
+
+export function getBachsFeeKobo(session: Partial<BachsCheckoutSession>): number {
+  const feeAmount = session.charge?.fees?.amount;
+  const feeCurrency = session.charge?.fees?.currency;
+  if (feeAmount === undefined || feeAmount === null) return 0;
+  if (feeCurrency && feeCurrency.toUpperCase() !== "NGN") return 0;
+  const numeric = Number(feeAmount);
+  return Number.isFinite(numeric) && numeric > 0 ? Math.round(numeric * 100) : 0;
+}
+
+export function extractBachsWebhookReference(event: BachsWebhookEventPayload): string | null {
+  const obj = event.data?.object ?? event.data;
+  if (!obj) return null;
+  const candidate =
+    obj.metadata?.reference ||
+    obj.checkout_id ||
+    obj.reference ||
+    obj.id;
+  return typeof candidate === "string" && candidate.trim() ? candidate.trim() : null;
 }
 
 export async function createBachsCheckoutSession(params: {
@@ -155,29 +238,49 @@ export async function retrieveBachsCheckoutSession(
 
 /**
  * Verifies Bachs.io webhook deliveries using X-Bachs-Timestamp + "." + rawBody with HMAC-SHA256
- * and a 300-second replay-protection tolerance window.
+ * (or X-Bachs-Signature-V2 formatted as "t=<ts>,v1=<sig>") and a 300-second replay-protection window.
  */
 export function verifyBachsWebhookSignature(
   rawBody: string,
   signatureHeader: string | null,
   timestampHeader: string | null,
   secretOverride?: string,
-  nowSecondsOverride?: number
+  nowSecondsOverride?: number,
+  signatureV2Header?: string | null
 ): boolean {
   const secret = secretOverride ?? process.env.BACHS_WEBHOOK_SECRET ?? "";
-  if (!signatureHeader || !timestampHeader || !secret) return false;
+  if (!secret) return false;
 
-  const ts = Number.parseInt(timestampHeader, 10);
+  let resolvedTs = timestampHeader?.trim() || "";
+  let resolvedSig = signatureHeader?.trim() || "";
+
+  if ((!resolvedSig || !resolvedTs) && signatureV2Header) {
+    const parts = signatureV2Header.split(",").map((p) => p.trim());
+    const tPart = parts.find((p) => p.startsWith("t="));
+    const v1Part = parts.find((p) => p.startsWith("v1="));
+    if (tPart && v1Part) {
+      resolvedTs = tPart.slice(2).trim();
+      resolvedSig = v1Part.slice(3).trim();
+    }
+  }
+
+  if (!resolvedSig || !resolvedTs) return false;
+  if (resolvedSig.toLowerCase().startsWith("sha256=")) {
+    resolvedSig = resolvedSig.slice(7).trim();
+  }
+  resolvedSig = resolvedSig.toLowerCase();
+
+  const ts = Number.parseInt(resolvedTs, 10);
   if (!Number.isFinite(ts)) return false;
 
   const currentSec = nowSecondsOverride ?? Math.floor(Date.now() / 1000);
   if (Math.abs(currentSec - ts) > 300) return false;
 
-  const signedPayload = `${timestampHeader}.${rawBody}`;
-  const expectedHex = crypto.createHmac("sha256", secret).update(signedPayload).digest("hex");
+  const signedPayload = `${resolvedTs}.${rawBody}`;
+  const expectedHex = crypto.createHmac("sha256", secret).update(signedPayload).digest("hex").toLowerCase();
 
   const expectedBuf = Buffer.from(expectedHex, "utf8");
-  const actualBuf = Buffer.from(signatureHeader, "utf8");
+  const actualBuf = Buffer.from(resolvedSig, "utf8");
   if (expectedBuf.length !== actualBuf.length) return false;
 
   return crypto.timingSafeEqual(expectedBuf, actualBuf);

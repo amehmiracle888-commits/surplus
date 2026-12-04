@@ -1,6 +1,11 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { verifyPaystackTransaction } from "@/lib/paystack";
-import { retrieveBachsCheckoutSession } from "@/lib/bachs";
+import {
+  getBachsChannel,
+  getBachsFeeKobo,
+  isBachsSessionPaid,
+  retrieveBachsCheckoutSession,
+} from "@/lib/bachs";
 import { processOrderFulfilment } from "@/lib/fulfilment";
 import { sendNotification } from "@/lib/notifications";
 import { writeAuditLog } from "@/lib/audit";
@@ -62,7 +67,7 @@ async function finalizeSuccessfulPayment(params: {
     .maybeSingle();
 
   if (purpose === "wallet_deposit") {
-    await admin.rpc("apply_wallet_ledger_entry", {
+    const { error: ledgerErr } = await admin.rpc("apply_wallet_ledger_entry", {
       p_user_id: userId,
       p_entry_type: "credit",
       p_category: "deposit",
@@ -72,6 +77,15 @@ async function finalizeSuccessfulPayment(params: {
       p_payment_transaction_id: txId,
       p_metadata: { provider_reference: params.providerReference, channel: params.channel },
     });
+
+    if (ledgerErr) {
+      await admin
+        .from("payment_transactions")
+        .update({ status: "pending" })
+        .eq("id", txId)
+        .eq("status", "success");
+      throw new Error(`Wallet credit failed: ${ledgerErr.message}`);
+    }
 
     await sendNotification({
       userId,
@@ -161,12 +175,21 @@ export async function settleBachsPayment(
   const checkoutId = paymentTx.provider_reference || referenceOrCheckoutId;
   const session = await retrieveBachsCheckoutSession(checkoutId);
 
-  const isPaid = session.payment_status === "paid" || session.status === "complete";
+  const isPaid = isBachsSessionPaid(session);
   if (!isPaid) {
+    const statusNorm = String(session.status ?? "").toLowerCase();
+    const payStatusNorm = String(session.payment_status ?? "").toLowerCase();
+    const mappedStatus =
+      statusNorm === "expired" || statusNorm === "cancelled" || statusNorm === "canceled"
+        ? "abandoned"
+        : payStatusNorm === "failed" || String(session.charge?.status ?? "").toLowerCase() === "failed"
+          ? "failed"
+          : "pending";
+
     await admin
       .from("payment_transactions")
       .update({
-        status: session.status === "expired" ? "abandoned" : "pending",
+        status: mappedStatus,
         raw_verification: session as unknown as Record<string, unknown>,
       })
       .eq("id", paymentTx.id)
@@ -181,8 +204,12 @@ export async function settleBachsPayment(
     };
   }
 
+  const verifiedAmountRaw =
+    session.amount_total ?? session.amount ?? session.charge?.amount_paid ?? session.charge?.amount;
   const verifiedAmountKobo =
-    session.amount_total !== undefined ? nairaToKobo(Number(session.amount_total)) : Number(paymentTx.amount_kobo);
+    verifiedAmountRaw !== undefined && verifiedAmountRaw !== null
+      ? nairaToKobo(Number(verifiedAmountRaw))
+      : Number(paymentTx.amount_kobo);
 
   if (
     (session.currency && session.currency.toUpperCase() !== "NGN") ||
@@ -206,8 +233,8 @@ export async function settleBachsPayment(
   return finalizeSuccessfulPayment({
     paymentTx,
     providerReference: session.id,
-    channel: "bachs_checkout",
-    feeKobo: 0,
+    channel: getBachsChannel(session),
+    feeKobo: getBachsFeeKobo(session),
     rawVerification: session as unknown as Record<string, unknown>,
   });
 }
