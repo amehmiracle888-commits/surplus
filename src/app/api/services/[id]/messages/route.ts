@@ -36,7 +36,7 @@ export async function GET(
       return NextResponse.json({
         supported: false,
         messages: [],
-        message: "Live SMS inbox API is not configured for this number's supplier.",
+        message: "Live SMS inbox is not enabled for this number.",
       });
     }
 
@@ -46,16 +46,21 @@ export async function GET(
       return NextResponse.json({
         supported: false,
         messages: [],
-        message: "Supplier adapter does not support inbound SMS polling.",
+        message: "Live SMS inbox is not enabled for this number.",
       });
     }
 
     const result = await adapter.fetchInboundMessages(ctx, service.external_service_id);
-    return NextResponse.json(result);
+    return NextResponse.json(
+      result.ok
+        ? result
+        : { ok: false, messages: [], message: "Unable to load messages right now. Please try again shortly." }
+    );
   } catch (err) {
     if (err instanceof AuthError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }
-    return NextResponse.json({ error: "Failed to load inbound messages" }, { status: 500 });
+    console.error("[Messages check error]", err);
+    return NextResponse.json({ error: "Unable to load messages right now." }, { status: 500 });
   }
 }

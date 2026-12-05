@@ -30,8 +30,9 @@ export async function GET(request: Request) {
     if (err instanceof AuthError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }
+    console.error("[Bachs verify error]", err);
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Bachs verification failed" },
+      { error: "Unable to confirm your payment right now. Please wait a moment and try again." },
       { status: 500 }
     );
   }

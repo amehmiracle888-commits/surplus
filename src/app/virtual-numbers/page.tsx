@@ -12,7 +12,19 @@ export const metadata = {
   title: "Instant OTP Virtual Numbers",
 };
 
-export default async function VirtualNumbersPage() {
+export default async function VirtualNumbersPage({
+  searchParams,
+}: {
+  searchParams: Promise<{
+    reference?: string;
+    checkout_id?: string;
+    trxref?: string;
+    countryId?: string;
+    serviceCode?: string;
+  }>;
+}) {
+  const params = await searchParams;
+  const verifyReference = params.reference || params.checkout_id || params.trxref;
   const user = await getAuthenticatedUser().catch(() => null);
   let walletBalanceKobo: number | null = null;
   let initialActivations: ActivationRecord[] = [];
@@ -56,6 +68,9 @@ export default async function VirtualNumbersPage() {
           isAuthenticated={Boolean(user)}
           initialWalletKobo={walletBalanceKobo}
           initialActivations={initialActivations}
+          verifyReference={verifyReference}
+          pendingCountryId={params.countryId}
+          pendingServiceCode={params.serviceCode}
         />
       </div>
     </PublicShell>

@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { CheckCircle2, Loader2, Mail } from "lucide-react";
 import { BrandLogo } from "@/components/brand/BrandLogo";
+import { sanitizeUserErrorMessage } from "@/lib/errors";
 import { createClient } from "@/lib/supabase/client";
 import { getBrowserOrigin } from "@/lib/site-url";
 
@@ -23,7 +24,7 @@ export default function ForgotPasswordPage() {
         redirectTo: `${getBrowserOrigin()}/auth/callback?next=/reset-password`,
       });
       if (resetErr) {
-        setError(resetErr.message);
+        setError(sanitizeUserErrorMessage(resetErr.message, "Unable to send password reset email right now."));
         setLoading(false);
         return;
       }

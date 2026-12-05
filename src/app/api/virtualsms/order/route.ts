@@ -16,6 +16,7 @@ import {
 const OrderSchema = z.object({
   serviceCode: z.string().min(1).max(32),
   countryId: z.string().min(1).max(32),
+  paymentReference: z.string().min(4).max(128).optional(),
 });
 
 export async function POST(request: Request) {
@@ -34,13 +35,45 @@ export async function POST(request: Request) {
     const parsed = OrderSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
-        { error: "Invalid VirtualSMS order request.", details: parsed.error.flatten() },
+        { error: "Please select a valid country and service." },
         { status: 400 }
       );
     }
 
-    const { serviceCode, countryId } = parsed.data;
+    const { serviceCode, countryId, paymentReference } = parsed.data;
     const admin = createAdminClient();
+    const debitRef = paymentReference
+      ? `SMS-DIRECT-${paymentReference}`
+      : generateReference("SMS-ORD");
+
+    if (paymentReference) {
+      const { data: existingDebit } = await admin
+        .from("wallet_transactions")
+        .select("id")
+        .eq("user_id", user.id)
+        .eq("reference", debitRef)
+        .maybeSingle();
+
+      if (existingDebit) {
+        const { data: latestActivation } = await admin
+          .from("sms_activations")
+          .select(
+            "id, activation_id, service_code, service_name, country_id, country_name, phone_number, retail_price, status, sms_code, sms_text, expires_at, created_at"
+          )
+          .eq("user_id", user.id)
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        return NextResponse.json({
+          activation: latestActivation,
+          activationId: latestActivation?.activation_id,
+          phoneNumber: latestActivation?.phone_number,
+          expiresAt: latestActivation?.expires_at,
+          alreadyProcessed: true,
+        });
+      }
+    }
 
     const [config, livePrices, catalogMeta] = await Promise.all([
       getSmsPricingConfig(),
@@ -82,8 +115,6 @@ export async function POST(request: Request) {
       catalogMeta?.services.find((s) => s.code.toLowerCase() === serviceCode.toLowerCase())?.name ||
       serviceCode.toUpperCase();
 
-    const debitRef = generateReference("SMS-ORD");
-
     // 1) Atomically deduct wallet balance first
     const { error: debitErr } = await admin.rpc("apply_wallet_ledger_entry", {
       p_user_id: user.id,
@@ -91,22 +122,24 @@ export async function POST(request: Request) {
       p_category: "purchase",
       p_amount_kobo: amountKobo,
       p_reference: debitRef,
-      p_description: `VirtualSMS number: ${serviceName} (${matchedCountry.name})`,
-      p_metadata: { serviceCode, countryId, wholesaleUsd, retailPrice },
+      p_description: `Instant OTP number: ${serviceName} (${matchedCountry.name})`,
+      p_metadata: { serviceCode, countryId, wholesaleUsd, retailPrice, paymentReference: paymentReference ?? null },
     });
 
     if (debitErr) {
+      const isInsufficient = /insufficient wallet balance/i.test(debitErr.message);
+      if (!isInsufficient) console.error("[VirtualSMS order debit error]", debitErr);
       return NextResponse.json(
         {
-          error: debitErr.message.includes("Insufficient wallet balance")
-            ? `Insufficient wallet balance. Required: ₦${retailPrice.toLocaleString("en-NG")}. Please fund your wallet first.`
-            : debitErr.message,
+          error: isInsufficient
+            ? `Insufficient wallet balance (requires ₦${retailPrice.toLocaleString("en-NG")}). Choose Direct Pay or fund your wallet.`
+            : "Unable to process your order right now. Please try again.",
         },
         { status: 400 }
       );
     }
 
-    // 2) Provision number via VirtualSMS (refund immediately on failure)
+    // 2) Provision number via upstream provider (refund immediately on failure)
     let numberResult;
     try {
       numberResult = await getNumberV2(serviceCode, countryId);
@@ -117,7 +150,7 @@ export async function POST(request: Request) {
         p_category: "refund",
         p_amount_kobo: amountKobo,
         p_reference: `REFUND-${debitRef}`,
-        p_description: `Auto-refund: VirtualSMS failed for ${serviceName} (${matchedCountry.name})`,
+        p_description: `Auto-refund: unavailable number for ${serviceName} (${matchedCountry.name})`,
         p_metadata: { original_reference: debitRef },
       });
 
@@ -202,7 +235,7 @@ export async function POST(request: Request) {
     }
     console.error("[VirtualSMS order error]", err);
     return NextResponse.json(
-      { error: "Unable to complete VirtualSMS order right now." },
+      { error: "Unable to complete your number order right now. Please try again." },
       { status: 500 }
     );
   }

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, Eye, Loader2, X } from "lucide-react";
+import { sanitizeUserErrorMessage } from "@/lib/errors";
 import { hasServiceSharedLogin, SHARED_LOGIN_BODY, SHARED_LOGIN_HEADING } from "@/lib/product-notices";
 import { formatNaira } from "@/lib/utils";
 
@@ -67,7 +68,12 @@ export function OrdersClient({
     fetch(endpoint)
       .then((r) => r.json())
       .then((d) => {
-        setVerifyMessage(d.message || d.error || "Payment verified");
+        setVerifyMessage(
+          sanitizeUserErrorMessage(
+            d.message || d.error,
+            "Unable to confirm payment yet. Please wait a moment and refresh."
+          )
+        );
         if (d.settled) {
           router.refresh();
           if (typeof window !== "undefined") {

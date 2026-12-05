@@ -84,7 +84,8 @@ export async function POST(request: Request) {
     });
 
     if (insertErr) {
-      return NextResponse.json({ error: insertErr.message }, { status: 500 });
+      console.error("[Paystack initialize insertErr]", insertErr);
+      return NextResponse.json({ error: "Unable to start payment right now. Please try again." }, { status: 500 });
     }
 
     const appUrl = process.env.NEXT_PUBLIC_APP_URL || new URL(request.url).origin;

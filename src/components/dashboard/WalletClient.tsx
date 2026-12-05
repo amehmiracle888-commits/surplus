@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowDownLeft, ArrowUpRight, Loader2, PlusCircle, RefreshCw, Wallet } from "lucide-react";
+import { sanitizeUserErrorMessage } from "@/lib/errors";
 import { formatNaira } from "@/lib/utils";
 
 interface WalletTx {
@@ -71,7 +72,12 @@ export function WalletClient({
           return true;
         }
         if (!silentIfUnpaid) {
-          setError(data.message || data.error || "Payment has not been completed yet");
+          setError(
+            sanitizeUserErrorMessage(
+              data.message || data.error,
+              "Payment has not been completed yet. Please wait a moment and check again."
+            )
+          );
         }
         return false;
       } catch {

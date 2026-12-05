@@ -26,7 +26,7 @@ export async function GET(
     if (!service.supplier || !service.external_service_id) {
       return NextResponse.json({
         supported: false,
-        message: "Live bandwidth usage API is not connected for this service.",
+        message: "Live usage statistics are not available for this plan.",
       });
     }
 
@@ -35,7 +35,7 @@ export async function GET(
     if (!adapter.checkUsage) {
       return NextResponse.json({
         supported: false,
-        message: "This supplier adapter does not expose bandwidth telemetry.",
+        message: "Live usage statistics are not available for this plan.",
       });
     }
 
@@ -55,11 +55,16 @@ export async function GET(
         .eq("id", service.id);
     }
 
-    return NextResponse.json(usage);
+    return NextResponse.json(
+      usage.ok
+        ? usage
+        : { ok: false, message: "Unable to load live usage right now. Please try again later." }
+    );
   } catch (err) {
     if (err instanceof AuthError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }
-    return NextResponse.json({ error: "Failed to check proxy usage" }, { status: 500 });
+    console.error("[Usage check error]", err);
+    return NextResponse.json({ error: "Unable to check usage right now." }, { status: 500 });
   }
 }

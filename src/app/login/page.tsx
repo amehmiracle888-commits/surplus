@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Loader2, Lock, Mail } from "lucide-react";
 import { BrandLogo } from "@/components/brand/BrandLogo";
+import { sanitizeUserErrorMessage } from "@/lib/errors";
 import { createClient } from "@/lib/supabase/client";
 
 function LoginForm() {
@@ -26,14 +27,14 @@ function LoginForm() {
       const supabase = createClient();
       const { error: authError } = await supabase.auth.signInWithPassword({ email, password });
       if (authError) {
-        setError(authError.message);
+        setError(sanitizeUserErrorMessage(authError.message, "Invalid email or password. Please try again."));
         setLoading(false);
         return;
       }
       router.push(redirect);
       router.refresh();
     } catch {
-      setError("Authentication service unavailable. Verify Supabase configuration.");
+      setError("Unable to sign in right now. Please try again shortly.");
       setLoading(false);
     }
   }

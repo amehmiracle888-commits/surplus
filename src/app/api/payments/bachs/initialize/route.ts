@@ -117,10 +117,15 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }
     if (err instanceof BachsApiError) {
-      const userMessage = err.detail?.includes("localhost")
-        ? "Payment gateway requires a public HTTPS application URL. Configure NEXT_PUBLIC_APP_URL to your deployed domain or test with a sandbox key."
-        : err.message;
-      return NextResponse.json({ error: userMessage }, { status: err.status >= 400 && err.status < 500 ? 400 : 502 });
+      console.error("[Bachs initialize API error]", {
+        status: err.status,
+        errorCode: err.errorCode,
+        detail: err.detail || err.message,
+      });
+      return NextResponse.json(
+        { error: "Unable to connect to the payment gateway right now. Please try again shortly." },
+        { status: err.status >= 400 && err.status < 500 ? 400 : 502 }
+      );
     }
     console.error("[Bachs initialize error]", err);
     return NextResponse.json(

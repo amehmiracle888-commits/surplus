@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -8,6 +8,7 @@ import {
   Check,
   Clock,
   Copy,
+  CreditCard,
   Globe,
   Loader2,
   MessageSquare,
@@ -18,6 +19,7 @@ import {
   ShieldAlert,
   Wallet,
 } from "lucide-react";
+import { sanitizeUserErrorMessage } from "@/lib/errors";
 import { koboToNaira } from "@/lib/utils";
 import { RESEARCH_DISCLAIMER_SHORT, RESEARCH_DISCLAIMER_TITLE } from "@/lib/product-notices";
 
@@ -71,10 +73,16 @@ export function VirtualNumbersClient({
   isAuthenticated,
   initialWalletKobo,
   initialActivations,
+  verifyReference,
+  pendingCountryId,
+  pendingServiceCode,
 }: {
   isAuthenticated: boolean;
   initialWalletKobo: number | null;
   initialActivations: ActivationRecord[];
+  verifyReference?: string;
+  pendingCountryId?: string;
+  pendingServiceCode?: string;
 }) {
   const router = useRouter();
   const [countries, setCountries] = useState<CatalogCountry[]>([]);
@@ -82,10 +90,14 @@ export function VirtualNumbersClient({
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [catalogError, setCatalogError] = useState<string | null>(null);
 
-  const [selectedCountryId, setSelectedCountryId] = useState<string>("");
+  const [selectedCountryId, setSelectedCountryId] = useState<string>(pendingCountryId || "");
   const [countryQuery, setCountryQuery] = useState("");
   const [serviceQuery, setServiceQuery] = useState("");
-  const [selectedServiceCode, setSelectedServiceCode] = useState<string>("");
+  const [selectedServiceCode, setSelectedServiceCode] = useState<string>(pendingServiceCode || "");
+  const [paymentMethod, setPaymentMethod] = useState<"direct" | "wallet">(() =>
+    initialWalletKobo !== null && initialWalletKobo > 0 ? "wallet" : "direct"
+  );
+  const [hasPickedPaymentMethod, setHasPickedPaymentMethod] = useState(false);
 
   const [walletKobo, setWalletKobo] = useState<number | null>(initialWalletKobo);
   const [activations, setActivations] = useState<ActivationRecord[]>(initialActivations);
@@ -100,6 +112,7 @@ export function VirtualNumbersClient({
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const handledCallbackRef = useRef<string | null>(null);
 
   // 1-second ticker for live 20-min expiry and 5-min cancel cooldown
   useEffect(() => {
@@ -114,7 +127,12 @@ export function VirtualNumbersClient({
       const res = await fetch("/api/virtualsms/catalog");
       const data = await res.json();
       if (!res.ok) {
-        setCatalogError(data.error || "Unable to load live numbers catalog.");
+        setCatalogError(
+          sanitizeUserErrorMessage(
+            data.error,
+            "Unable to load available numbers right now. Please try again."
+          )
+        );
       }
       const list = (data.countries ?? []) as CatalogCountry[];
       setCountries(list);
@@ -124,7 +142,7 @@ export function VirtualNumbersClient({
         return list[0]?.id ?? "";
       });
     } catch {
-      setCatalogError("Network error while loading VirtualSMS catalog.");
+      setCatalogError("Unable to load available numbers right now. Please try again.");
     } finally {
       setCatalogLoading(false);
     }
@@ -222,6 +240,108 @@ export function VirtualNumbersClient({
     [filteredServices, items, selectedCountryId, selectedServiceCode]
   );
 
+  const sufficientWallet =
+    walletKobo !== null &&
+    selectedItem !== null &&
+    koboToNaira(walletKobo) >= selectedItem.retailPrice;
+
+  useEffect(() => {
+    if (!selectedItem || hasPickedPaymentMethod) return;
+    setPaymentMethod(sufficientWallet ? "wallet" : "direct");
+  }, [selectedItem, sufficientWallet, hasPickedPaymentMethod]);
+
+  useEffect(() => {
+    if (!isAuthenticated || !verifyReference) return;
+    if (handledCallbackRef.current === verifyReference) return;
+    handledCallbackRef.current = verifyReference;
+
+    if (typeof window !== "undefined") {
+      window.history.replaceState(null, "", "/virtual-numbers");
+    }
+
+    let cancelled = false;
+    (async () => {
+      setOrdering(true);
+      setActionError(null);
+      setActionNotice("Confirming your payment...");
+      try {
+        const verifyRes = await fetch(
+          `/api/payments/bachs/verify?reference=${encodeURIComponent(verifyReference)}`
+        );
+        const verifyData = await verifyRes.json();
+        if (cancelled) return;
+
+        if (!verifyData.settled) {
+          setActionNotice(null);
+          setActionError(
+            sanitizeUserErrorMessage(
+              verifyData.message || verifyData.error,
+              "Your payment has not been confirmed yet. Please refresh shortly."
+            )
+          );
+          return;
+        }
+
+        if (pendingCountryId && pendingServiceCode) {
+          setActionNotice("Payment confirmed! Provisioning your number...");
+          const orderRes = await fetch("/api/virtualsms/order", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              countryId: pendingCountryId,
+              serviceCode: pendingServiceCode,
+              paymentReference: verifyReference,
+            }),
+          });
+          const orderData = await orderRes.json();
+          if (cancelled) return;
+
+          if (!orderRes.ok) {
+            setActionNotice(null);
+            setActionError(
+              `${sanitizeUserErrorMessage(
+                orderData.error,
+                "Unable to reserve this number right now."
+              )} Your payment has been credited safely to your wallet balance.`
+            );
+            await refreshActivations();
+            return;
+          }
+
+          if (orderData.activation) {
+            const created = orderData.activation as ActivationRecord;
+            setActivations((prev) =>
+              prev.some((a) => a.activation_id === created.activation_id)
+                ? prev
+                : [created, ...prev]
+            );
+            setActiveActivationId(created.activation_id);
+            setActionNotice(
+              `Number ${created.phone_number} ready! Waiting for your incoming OTP code.`
+            );
+          } else {
+            setActionNotice("Payment confirmed and credited to your wallet.");
+          }
+          await refreshActivations();
+        } else {
+          setActionNotice("Payment confirmed and credited to your wallet.");
+          await refreshActivations();
+        }
+      } catch {
+        if (!cancelled) {
+          setActionNotice(null);
+          setActionError("Unable to confirm payment right now. Please check your wallet balance.");
+        }
+      } finally {
+        if (!cancelled) setOrdering(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, verifyReference, pendingCountryId, pendingServiceCode, refreshActivations]);
+
   function copyValue(key: string, value: string) {
     navigator.clipboard.writeText(value);
     setCopiedKey(key);
@@ -244,6 +364,27 @@ export function VirtualNumbersClient({
 
     setOrdering(true);
     try {
+      if (paymentMethod === "direct") {
+        const res = await fetch("/api/virtualsms/checkout", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            countryId: selectedItem.countryId,
+            serviceCode: selectedItem.serviceCode,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.checkout_url) {
+          setActionError(
+            sanitizeUserErrorMessage(data.error, "Unable to start direct payment right now.")
+          );
+          setOrdering(false);
+          return;
+        }
+        window.location.href = data.checkout_url;
+        return;
+      }
+
       const res = await fetch("/api/virtualsms/order", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -254,7 +395,9 @@ export function VirtualNumbersClient({
       });
       const data = await res.json();
       if (!res.ok) {
-        setActionError(data.error || "Unable to purchase number.");
+        setActionError(
+          sanitizeUserErrorMessage(data.error, "Unable to complete your request right now.")
+        );
         return;
       }
 
@@ -266,7 +409,7 @@ export function VirtualNumbersClient({
       );
       await refreshActivations();
     } catch {
-      setActionError("Network error while purchasing number.");
+      setActionError("Unable to complete your request right now. Please try again.");
     } finally {
       setOrdering(false);
     }
@@ -504,7 +647,51 @@ export function VirtualNumbersClient({
               )}
             </div>
 
-            <div className="mt-5 flex flex-col justify-between gap-3 border-t border-slate-800 pt-4 sm:flex-row sm:items-center">
+            {isAuthenticated && selectedItem && (
+              <div className="mt-5 grid gap-2 border-t border-slate-800 pt-4 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHasPickedPaymentMethod(true);
+                    setPaymentMethod("direct");
+                  }}
+                  className={`flex items-center justify-between rounded-xl border px-3.5 py-2.5 text-left text-xs transition ${
+                    paymentMethod === "direct"
+                      ? "border-blue-500 bg-blue-500/10 text-white"
+                      : "border-slate-800 bg-[#070B19] text-slate-300 hover:border-slate-700"
+                  }`}
+                >
+                  <span className="flex items-center gap-2 font-medium">
+                    <CreditCard className="h-3.5 w-3.5 text-blue-400" />
+                    Pay Directly
+                  </span>
+                  <span className="text-[11px] text-slate-400">Card / Bank</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHasPickedPaymentMethod(true);
+                    setPaymentMethod("wallet");
+                  }}
+                  className={`flex items-center justify-between rounded-xl border px-3.5 py-2.5 text-left text-xs transition ${
+                    paymentMethod === "wallet"
+                      ? "border-violet-500 bg-violet-500/10 text-white"
+                      : "border-slate-800 bg-[#070B19] text-slate-300 hover:border-slate-700"
+                  }`}
+                >
+                  <span className="flex items-center gap-2 font-medium">
+                    <Wallet className="h-3.5 w-3.5 text-violet-400" />
+                    Wallet Balance
+                  </span>
+                  <span className={sufficientWallet ? "text-[11px] text-emerald-400" : "text-[11px] text-amber-400"}>
+                    {formatNairaWhole(koboToNaira(walletKobo ?? 0))}
+                  </span>
+                </button>
+              </div>
+            )}
+
+            <div className="mt-4 flex flex-col justify-between gap-3 border-t border-slate-800 pt-4 sm:flex-row sm:items-center">
               <div className="text-xs text-slate-400">
                 {selectedItem ? (
                   <>
@@ -526,14 +713,19 @@ export function VirtualNumbersClient({
               >
                 {ordering ? (
                   <>
-                    <Loader2 className="h-4 w-4 animate-spin" /> Provisioning...
+                    <Loader2 className="h-4 w-4 animate-spin" /> Processing...
                   </>
                 ) : !isAuthenticated ? (
                   "Sign In & Get Number"
+                ) : paymentMethod === "direct" ? (
+                  <>
+                    <CreditCard className="h-4 w-4" />
+                    Pay &amp; Get Number ({selectedItem ? formatNairaWhole(selectedItem.retailPrice) : ""})
+                  </>
                 ) : (
                   <>
                     <Phone className="h-4 w-4" />
-                    Get Number {selectedItem ? `(${formatNairaWhole(selectedItem.retailPrice)})` : ""}
+                    Get Number ({selectedItem ? formatNairaWhole(selectedItem.retailPrice) : ""})
                   </>
                 )}
               </button>

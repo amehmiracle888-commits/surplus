@@ -32,7 +32,10 @@ export async function GET() {
       .eq("user_id", user.id)
       .order("updated_at", { ascending: false });
 
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    if (error) {
+      console.error("[Tickets GET error]", error);
+      return NextResponse.json({ error: "Unable to load tickets right now." }, { status: 500 });
+    }
     return NextResponse.json({ tickets: data ?? [] });
   } catch (err) {
     if (err instanceof AuthError) return NextResponse.json({ error: err.message }, { status: err.status });
@@ -78,7 +81,8 @@ export async function POST(request: Request) {
       .single();
 
     if (ticketErr || !ticket) {
-      return NextResponse.json({ error: ticketErr?.message || "Failed to create ticket" }, { status: 500 });
+      console.error("[Tickets POST error]", ticketErr);
+      return NextResponse.json({ error: "Unable to create ticket right now. Please try again." }, { status: 500 });
     }
 
     await admin.from("support_messages").insert({

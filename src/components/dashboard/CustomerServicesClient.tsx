@@ -6,12 +6,14 @@ import {
   AlertTriangle,
   Check,
   Copy,
+  CreditCard,
   Download,
   ExternalLink,
   Loader2,
   MessageSquare,
   RefreshCw,
 } from "lucide-react";
+import { sanitizeUserErrorMessage } from "@/lib/errors";
 import { hasServiceSharedLogin, SHARED_LOGIN_BODY, SHARED_LOGIN_HEADING } from "@/lib/product-notices";
 import { formatNaira } from "@/lib/utils";
 
@@ -74,13 +76,26 @@ export function CustomerServicesClient({
     setTimeout(() => setCopiedKey(null), 1800);
   }
 
-  async function handleRenew(id: string) {
+  async function handleRenew(id: string, paymentMethod: "wallet" | "bachs" = "wallet") {
     setBusyId(id);
     setNotice(null);
     try {
-      const res = await fetch(`/api/services/${id}/renew`, { method: "POST" });
+      const res = await fetch(`/api/services/${id}/renew`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ paymentMethod }),
+      });
       const data = await res.json();
-      setNotice(data.message || data.error || "Renewal updated");
+      if (paymentMethod === "bachs" && res.ok && data.checkout_url) {
+        window.location.href = data.checkout_url;
+        return;
+      }
+      setNotice(
+        sanitizeUserErrorMessage(
+          data.message || data.error,
+          "Unable to complete renewal right now. Please try again."
+        )
+      );
       await loadServices();
     } finally {
       setBusyId(null);
@@ -93,7 +108,12 @@ export function CustomerServicesClient({
     try {
       const res = await fetch(`/api/services/${id}/usage`);
       const data = await res.json();
-      setNotice(data.message || data.error || (data.ok ? "Bandwidth usage synced" : "Usage API unavailable"));
+      setNotice(
+        sanitizeUserErrorMessage(
+          data.message || data.error,
+          data.ok ? "Bandwidth usage synced" : "Usage statistics unavailable right now."
+        )
+      );
       await loadServices();
     } finally {
       setBusyId(null);
@@ -109,7 +129,12 @@ export function CustomerServicesClient({
       if (data.ok && Array.isArray(data.messages)) {
         setSmsByService((prev) => ({ ...prev, [id]: data.messages }));
       } else {
-        setNotice(data.message || data.error || "Inbound SMS API unavailable");
+        setNotice(
+          sanitizeUserErrorMessage(
+            data.message || data.error,
+            "Unable to load SMS messages right now."
+          )
+        );
       }
     } finally {
       setBusyId(null);
@@ -234,15 +259,26 @@ export function CustomerServicesClient({
                     )}
 
                     {srv.renewal_price_kobo && (
-                      <button
-                        type="button"
-                        onClick={() => handleRenew(srv.id)}
-                        disabled={busyId === srv.id}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-violet-600 px-4 py-2 text-xs font-semibold text-white hover:brightness-110"
-                      >
-                        <RefreshCw className="h-3.5 w-3.5" />
-                        Renew ({formatNaira(srv.renewal_price_kobo)})
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleRenew(srv.id, "bachs")}
+                          disabled={busyId === srv.id}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-violet-600 px-4 py-2 text-xs font-semibold text-white hover:brightness-110"
+                        >
+                          <CreditCard className="h-3.5 w-3.5" />
+                          Pay &amp; Renew ({formatNaira(srv.renewal_price_kobo)})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRenew(srv.id, "wallet")}
+                          disabled={busyId === srv.id}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-[#070B19] px-3.5 py-2 text-xs font-semibold text-slate-200 hover:border-slate-500"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          Use Wallet
+                        </button>
+                      </>
                     )}
                   </div>
                 </div>

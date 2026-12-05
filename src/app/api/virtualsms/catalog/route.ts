@@ -106,7 +106,7 @@ export async function GET() {
     return NextResponse.json(
       {
         configured: true,
-        error: "Unable to load live VirtualSMS catalog right now.",
+        error: "Unable to load available numbers right now. Please try again.",
         countries: [],
         items: [],
       },

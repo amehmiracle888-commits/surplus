@@ -81,11 +81,12 @@ export async function POST(request: Request) {
       .select(SAFE_ACTIVATION_COLUMNS);
 
     if (updateErr) {
-      return NextResponse.json({ error: updateErr.message }, { status: 500 });
+      console.error("[VirtualSMS cancel update error]", updateErr);
+      return NextResponse.json({ error: "Unable to cancel this number right now. Please try again." }, { status: 500 });
     }
 
     if (!claimedRows || claimedRows.length === 0) {
-      return NextResponse.json({ error: "Activation was already finalized." }, { status: 409 });
+      return NextResponse.json({ error: "This number has already been finalized." }, { status: 409 });
     }
 
     const refundKobo = nairaToKobo(Number(row.retail_price));
@@ -95,14 +96,14 @@ export async function POST(request: Request) {
       p_category: "refund",
       p_amount_kobo: refundKobo,
       p_reference: `SMS-CANCEL-REFUND-${row.activation_id}`,
-      p_description: `Refund for cancelled VirtualSMS number: ${row.service_name} (${row.phone_number})`,
+      p_description: `Refund for cancelled virtual number: ${row.service_name} (${row.phone_number})`,
       p_metadata: { activation_id: row.activation_id },
     });
 
     if (refundErr) {
       console.error("[VirtualSMS cancel refund error]", refundErr);
       return NextResponse.json(
-        { error: "Activation cancelled upstream, but wallet refund failed. Please contact support." },
+        { error: "Cancellation received, but your refund is delayed. Please contact support." },
         { status: 500 }
       );
     }

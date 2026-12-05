@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2, Lock, ShieldCheck } from "lucide-react";
+import { sanitizeUserErrorMessage } from "@/lib/errors";
 import { createClient } from "@/lib/supabase/client";
 
 export function SettingsClient({
@@ -55,7 +56,7 @@ export function SettingsClient({
       if (err) throw new Error(err.message);
       setNotice("Profile details updated");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update profile");
+      setError(sanitizeUserErrorMessage(err instanceof Error ? err.message : "", "Unable to update profile right now."));
     } finally {
       setSavingProfile(false);
     }
@@ -73,7 +74,7 @@ export function SettingsClient({
       setNewPassword("");
       setNotice("Password updated successfully");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update password");
+      setError(sanitizeUserErrorMessage(err instanceof Error ? err.message : "", "Unable to update password right now."));
     } finally {
       setSavingPassword(false);
     }

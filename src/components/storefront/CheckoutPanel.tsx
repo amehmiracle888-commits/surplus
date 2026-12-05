@@ -13,6 +13,7 @@ import {
   SHARED_LOGIN_HEADING,
   STRICT_USER_LIMIT_LONG,
 } from "@/lib/product-notices";
+import { sanitizeUserErrorMessage } from "@/lib/errors";
 import { formatNaira } from "@/lib/utils";
 import type { PublicProduct } from "@/types/database";
 
@@ -83,7 +84,7 @@ export function CheckoutPanel({ product, isAuthenticated, walletBalanceKobo }: C
 
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error || "Unable to complete checkout");
+        setError(sanitizeUserErrorMessage(data.error, "Unable to complete checkout right now."));
         setLoading(false);
         return;
       }
@@ -173,7 +174,12 @@ export function CheckoutPanel({ product, isAuthenticated, walletBalanceKobo }: C
           >
             <span className="flex items-center gap-2.5">
               <CreditCard className="h-4 w-4 text-blue-400" />
-              Bachs.io Checkout (Card, NGN Bank Transfer, Crypto)
+              <span>
+                Pay Directly (Card, Bank Transfer, Crypto)
+                <span className="block text-[11px] text-slate-400">
+                  Works anytime — no wallet balance required
+                </span>
+              </span>
             </span>
           </button>
 
@@ -188,7 +194,14 @@ export function CheckoutPanel({ product, isAuthenticated, walletBalanceKobo }: C
           >
             <span className="flex items-center gap-2.5">
               <Wallet className="h-4 w-4 text-violet-400" />
-              Account Wallet
+              <span>
+                Account Wallet
+                {isAuthenticated && walletBalanceKobo !== null && !sufficientWallet && (
+                  <span className="block text-[11px] text-amber-400">
+                    Insufficient balance for wallet checkout
+                  </span>
+                )}
+              </span>
             </span>
             {isAuthenticated && walletBalanceKobo !== null && (
               <span className={sufficientWallet ? "text-xs text-emerald-400" : "text-xs text-amber-400"}>
@@ -238,12 +251,20 @@ export function CheckoutPanel({ product, isAuthenticated, walletBalanceKobo }: C
         </button>
 
         {isAuthenticated && paymentMethod === "wallet" && !sufficientWallet && (
-          <p className="text-center text-xs text-slate-400">
-            Need more balance?{" "}
+          <div className="flex flex-wrap items-center justify-center gap-2 text-center text-xs text-slate-400">
+            <span>Wallet balance is low.</span>
+            <button
+              type="button"
+              onClick={() => setPaymentMethod("bachs")}
+              className="font-semibold text-blue-400 hover:underline"
+            >
+              Pay Directly Instead
+            </button>
+            <span>or</span>
             <Link href="/dashboard/wallet" className="text-blue-400 hover:underline">
-              Fund your wallet via Bachs.io
+              Fund Wallet
             </Link>
-          </p>
+          </div>
         )}
 
         <div className="rounded-xl border border-slate-800 bg-[#070B19] p-3.5 text-[11px] leading-relaxed text-slate-400">

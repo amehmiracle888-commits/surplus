@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { CheckCircle2, Loader2, Lock, Mail, Phone, User } from "lucide-react";
 import { BrandLogo } from "@/components/brand/BrandLogo";
+import { sanitizeUserErrorMessage } from "@/lib/errors";
 import { createClient } from "@/lib/supabase/client";
 import { getBrowserOrigin } from "@/lib/site-url";
 
@@ -35,14 +36,14 @@ export default function RegisterPage() {
         },
       });
       if (signUpErr) {
-        setError(signUpErr.message);
+        setError(sanitizeUserErrorMessage(signUpErr.message, "Unable to create your account right now. Please try again."));
         setLoading(false);
         return;
       }
       setSuccess(true);
       setLoading(false);
     } catch {
-      setError("Registration failed. Verify Supabase configuration.");
+      setError("Unable to create your account right now. Please try again shortly.");
       setLoading(false);
     }
   }

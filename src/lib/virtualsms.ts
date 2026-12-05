@@ -40,47 +40,47 @@ export interface VirtualSmsStatusResult {
 
 const KNOWN_ERROR_MESSAGES: Record<string, { message: string; status: number }> = {
   MISSING_API_KEY: {
-    message: "VirtualSMS API key is not configured on the server.",
+    message: "Instant numbers are temporarily unavailable. Please try again shortly.",
     status: 503,
   },
   BAD_KEY: {
-    message: "VirtualSMS API key is invalid or unauthorized.",
-    status: 502,
+    message: "Instant numbers are temporarily unavailable. Please try again shortly.",
+    status: 503,
   },
   NO_NUMBERS: {
     message: "No numbers are currently available for this service and country. Please try another option.",
     status: 409,
   },
   NO_BALANCE: {
-    message: "Service is temporarily unavailable because the upstream supplier balance is depleted.",
+    message: "This option is temporarily out of stock. Please try another service or check back shortly.",
     status: 503,
   },
   EARLY_CANCEL_DENIED: {
-    message: "Cancellation is not allowed yet. Please wait at least 5 minutes from order creation.",
+    message: "Cancellation is available 5 minutes after ordering.",
     status: 400,
   },
   BAD_ACTION: {
-    message: "Unsupported VirtualSMS API action requested.",
-    status: 502,
+    message: "Unable to process this request right now. Please try again.",
+    status: 400,
   },
   BAD_SERVICE: {
-    message: "Invalid or unsupported service code.",
+    message: "The selected service is currently unavailable.",
     status: 400,
   },
   BAD_STATUS: {
-    message: "Invalid activation status transition.",
+    message: "This number can no longer be updated.",
     status: 400,
   },
   WRONG_ACTIVATION_ID: {
-    message: "Invalid activation ID.",
+    message: "We could not find that number order.",
     status: 404,
   },
   NO_ACTIVATION: {
-    message: "Activation not found on VirtualSMS.",
+    message: "We could not find that number order.",
     status: 404,
   },
   BANNED: {
-    message: "Upstream VirtualSMS account access is restricted.",
+    message: "Instant numbers are temporarily unavailable. Please try again shortly.",
     status: 503,
   },
 };
@@ -92,7 +92,7 @@ export class VirtualSmsError extends Error {
 
   constructor(code: string, customMessage?: string, httpStatus?: number, raw?: string) {
     const known = KNOWN_ERROR_MESSAGES[code];
-    super(customMessage || known?.message || `VirtualSMS API error: ${code}`);
+    super(customMessage || known?.message || "Unable to complete your number request right now.");
     this.name = "VirtualSmsError";
     this.code = code;
     this.httpStatus = httpStatus ?? known?.status ?? 502;
@@ -144,10 +144,11 @@ async function callVirtualSms(
       signal: AbortSignal.timeout(15_000),
     });
   } catch (err) {
+    console.error("[VirtualSMS network error]", err);
     throw new VirtualSmsError(
       "UPSTREAM_UNREACHABLE",
-      err instanceof Error ? `Unable to reach VirtualSMS: ${err.message}` : "Unable to reach VirtualSMS",
-      502
+      "Instant numbers are temporarily unavailable. Please try again shortly.",
+      503
     );
   }
 
@@ -155,7 +156,12 @@ async function callVirtualSms(
   const trimmed = text.trim();
 
   if (!response.ok && !trimmed) {
-    throw new VirtualSmsError("HTTP_ERROR", `VirtualSMS returned HTTP ${response.status}`, 502);
+    console.error("[VirtualSMS empty HTTP error]", response.status);
+    throw new VirtualSmsError(
+      "HTTP_ERROR",
+      "Instant numbers are temporarily unavailable. Please try again shortly.",
+      503
+    );
   }
 
   // Check JSON error envelopes if returned
@@ -192,19 +198,19 @@ export async function getBalance(): Promise<number> {
   if (raw.startsWith("{")) {
     const parsed = JSON.parse(raw) as { balance?: number | string };
     const val = Number(parsed.balance);
-    if (!Number.isFinite(val)) throw new VirtualSmsError("INVALID_BALANCE", "Invalid balance response", 502, raw);
+    if (!Number.isFinite(val)) throw new VirtualSmsError("INVALID_BALANCE", "Unable to check availability right now.", 502, raw);
     return val;
   }
 
   if (raw.startsWith("ACCESS_BALANCE:")) {
     const val = Number(raw.split(":")[1]);
-    if (!Number.isFinite(val)) throw new VirtualSmsError("INVALID_BALANCE", "Invalid balance response", 502, raw);
+    if (!Number.isFinite(val)) throw new VirtualSmsError("INVALID_BALANCE", "Unable to check availability right now.", 502, raw);
     return val;
   }
 
   const numeric = Number(raw);
   if (Number.isFinite(numeric)) return numeric;
-  throw new VirtualSmsError("INVALID_BALANCE", `Unexpected balance payload: ${raw}`, 502, raw);
+  throw new VirtualSmsError("INVALID_BALANCE", "Unable to check availability right now.", 502, raw);
 }
 
 export async function getServicesList(): Promise<VirtualSmsService[]> {
@@ -317,7 +323,12 @@ export async function getNumberV2(service: string, country: string): Promise<Vir
     const wholesaleCostUsd = Number(parsed.activationCost ?? parsed.cost ?? 0);
 
     if (!activationId || !phoneNumber) {
-      throw new VirtualSmsError("INVALID_NUMBER_RESPONSE", "VirtualSMS returned an incomplete number response.", 502, raw);
+      throw new VirtualSmsError(
+        "INVALID_NUMBER_RESPONSE",
+        "Unable to reserve a number right now. Please try another option or try again shortly.",
+        502,
+        raw
+      );
     }
 
     return {
@@ -331,7 +342,12 @@ export async function getNumberV2(service: string, country: string): Promise<Vir
   if (raw.startsWith("ACCESS_NUMBER:")) {
     const [, activationId = "", phoneNumber = ""] = raw.split(":");
     if (!activationId || !phoneNumber) {
-      throw new VirtualSmsError("INVALID_NUMBER_RESPONSE", "Malformed ACCESS_NUMBER payload.", 502, raw);
+      throw new VirtualSmsError(
+        "INVALID_NUMBER_RESPONSE",
+        "Unable to reserve a number right now. Please try again shortly.",
+        502,
+        raw
+      );
     }
     return {
       activationId: activationId.trim(),
@@ -341,7 +357,13 @@ export async function getNumberV2(service: string, country: string): Promise<Vir
     };
   }
 
-  throw new VirtualSmsError("INVALID_NUMBER_RESPONSE", `Unexpected getNumberV2 payload: ${raw}`, 502, raw);
+  console.error("[VirtualSMS unexpected getNumberV2 payload]", raw);
+  throw new VirtualSmsError(
+    "INVALID_NUMBER_RESPONSE",
+    "Unable to reserve a number right now. Please try again shortly.",
+    502,
+    raw
+  );
 }
 
 export async function getStatusV2(activationId: string): Promise<VirtualSmsStatusResult> {

@@ -7,6 +7,7 @@ import {
   retrieveBachsCheckoutSession,
 } from "@/lib/bachs";
 import { processOrderFulfilment } from "@/lib/fulfilment";
+import { executeServiceRenewal } from "@/lib/renewals";
 import { sendNotification } from "@/lib/notifications";
 import { writeAuditLog } from "@/lib/audit";
 import { formatNaira, nairaToKobo } from "@/lib/utils";
@@ -137,6 +138,39 @@ async function finalizeSuccessfulPayment(params: {
     };
   }
 
+  if (purpose === "renewal_payment") {
+    const meta = (params.paymentTx.metadata ?? {}) as {
+      renewal_id?: string;
+      customer_service_id?: string;
+      renewal_ref?: string;
+      duration_days?: number;
+    };
+
+    if (meta.renewal_id && meta.customer_service_id) {
+      await admin
+        .from("renewals")
+        .update({ payment_transaction_id: txId })
+        .eq("id", meta.renewal_id);
+
+      const outcome = await executeServiceRenewal({
+        serviceId: meta.customer_service_id,
+        renewalId: meta.renewal_id,
+        renewalRef: meta.renewal_ref || reference,
+        userId,
+        userEmail: profile?.email || "",
+        amountKobo,
+        durationDays: Number(meta.duration_days ?? 30),
+      });
+
+      return {
+        settled: true,
+        purpose: "renewal_payment",
+        status: outcome.status === "failed" ? "refunded" : "success",
+        message: outcome.message,
+      };
+    }
+  }
+
   return {
     settled: true,
     purpose,
@@ -200,7 +234,7 @@ export async function settleBachsPayment(
       purpose: paymentTx.purpose,
       orderId: paymentTx.order_id,
       status: session.payment_status || session.status,
-      message: `Bachs checkout status is ${session.payment_status || session.status}`,
+      message: "Your payment is still being confirmed. Please wait a moment and check again.",
     };
   }
 
@@ -279,7 +313,7 @@ export async function settlePaystackPayment(reference: string, source: "callback
       purpose: paymentTx.purpose,
       orderId: paymentTx.order_id,
       status: verified.status,
-      message: `Paystack status is ${verified.status}`,
+      message: "Your payment has not been confirmed yet. Please wait a moment and try again.",
     };
   }
 

@@ -27,6 +27,7 @@ import {
   verifyPinHash,
   verifyPinUnlockToken,
 } from "@/lib/pin-lock";
+import { sanitizeUserErrorMessage } from "@/lib/errors";
 
 describe("Encryption & Credential Vault", () => {
   it("encrypts and decrypts supplier secrets using AES-256-GCM", () => {
@@ -321,5 +322,27 @@ describe("4-Digit Account Passcode Lock", () => {
     expect(verifyPinUnlockToken(token, "user-123")).toBe(true);
     expect(verifyPinUnlockToken(token, "other-user")).toBe(false);
     expect(verifyPinUnlockToken("tampered.token.sig", "user-123")).toBe(false);
+  });
+});
+
+describe("User-Friendly Error Sanitization", () => {
+  it("hides technical backend details while preserving safe user messages", () => {
+    expect(
+      sanitizeUserErrorMessage("Authentication service unavailable. Verify Supabase configuration.")
+    ).toBe("Unable to complete your request right now. Please try again shortly.");
+
+    expect(
+      sanitizeUserErrorMessage(
+        "Insufficient wallet balance (available: 0, requested: 350000)"
+      )
+    ).toBe("Insufficient wallet balance. Choose Direct Pay or fund your wallet.");
+
+    expect(
+      sanitizeUserErrorMessage("VirtualSMS API returned HTTP 502 from upstream supplier")
+    ).toBe("Unable to complete your request right now. Please try again shortly.");
+
+    expect(sanitizeUserErrorMessage("No numbers are currently available for this option.")).toBe(
+      "No numbers are currently available for this option."
+    );
   });
 });

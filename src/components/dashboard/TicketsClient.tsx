@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Loader2, Paperclip, Send } from "lucide-react";
+import { sanitizeUserErrorMessage } from "@/lib/errors";
 import { createClient } from "@/lib/supabase/client";
 
 interface TicketItem {
@@ -51,7 +52,7 @@ export function TicketsClient({
     const safeName = targetFile.name.replace(/[^a-zA-Z0-9._-]/g, "_");
     const path = `${userId}/${Date.now()}-${safeName}`;
     const { error: upErr } = await supabase.storage.from("support-attachments").upload(path, targetFile);
-    if (upErr) throw new Error(upErr.message);
+    if (upErr) throw new Error("Unable to upload attachment. Please check the file size and format.");
     return { name: targetFile.name, path, mime_type: targetFile.type, size: targetFile.size };
   }
 
@@ -84,7 +85,7 @@ export function TicketsClient({
       setFile(null);
       await refreshTickets();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to submit ticket");
+      setError(sanitizeUserErrorMessage(err instanceof Error ? err.message : "", "Unable to submit ticket right now. Please try again."));
     } finally {
       setSubmitting(false);
     }
